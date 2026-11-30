@@ -31,7 +31,7 @@ Categories should have relevant emoji, and individual entries should link to the
 Deliver the message by calling the post_weekly_summary tool exactly once. Do not reply with plain text.
 """
 
-MAX_OUTPUT_TOKENS = int(os.environ.get("MAX_OUTPUT_TOKENS", "8192"))
+MAX_OUTPUT_TOKENS = int(os.environ.get("MAX_OUTPUT_TOKENS", "32000"))
 SUMMARY_TOOL = "post_weekly_summary"
 
 BEDROCK = boto3.client("bedrock-runtime")
@@ -158,13 +158,16 @@ def get_summary_message(feed_items: list[FeedItem]) -> SlackMessage:
         # system prompt instructs the model to call the tool instead.
         toolConfig={"tools": [tool], "toolChoice": {"auto": {}}},
     )
-    log.debug(
+    stop_reason = response.get("stopReason")
+    log.info(
         "got response",
-        extra={
-            "stop_reason": response.get("stopReason"),
-            "usage": response.get("usage"),
-        },
+        extra={"stop_reason": stop_reason, "usage": response.get("usage")},
     )
+    if stop_reason == "max_tokens":
+        raise RuntimeError(
+            f"model output was cut off at {MAX_OUTPUT_TOKENS} tokens; "
+            "raise MAX_OUTPUT_TOKENS or reduce the number of feed entries"
+        )
 
     for block in response["output"]["message"]["content"]:
         if "toolUse" in block:

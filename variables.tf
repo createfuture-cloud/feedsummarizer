@@ -39,3 +39,9 @@ variable "log_retention_days" {
   type        = number
   default     = 90
 }
+
+variable "alarm_actions" {
+  description = "ARNs (e.g. SNS topics) to notify when the function errors"
+  type        = list(string)
+  default     = []
+}

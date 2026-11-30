@@ -103,3 +103,24 @@ resource "aws_scheduler_schedule" "this" {
     role_arn = module.scheduler_role.iam_role_arn
   }
 }
+
+resource "aws_cloudwatch_metric_alarm" "errors" {
+  alarm_name        = "feedsummarizer-${var.environment}-errors"
+  alarm_description = "feedsummarizer-${var.environment} failed. Check /aws/lambda/feedsummarizer-${var.environment} for details."
+
+  namespace   = "AWS/Lambda"
+  metric_name = "Errors"
+
+  dimensions = {
+    FunctionName = module.function.lambda_function_name
+  }
+  statistic           = "Sum"
+  period              = 300
+  evaluation_periods  = 1
+  comparison_operator = "GreaterThanThreshold"
+  threshold           = 0
+  treat_missing_data  = "notBreaching"
+
+  alarm_actions = var.alarm_actions
+  ok_actions    = var.alarm_actions
+}
