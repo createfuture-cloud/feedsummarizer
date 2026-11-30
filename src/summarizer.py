@@ -5,6 +5,7 @@ from html.parser import HTMLParser
 from io import StringIO
 
 import boto3
+from botocore.config import Config
 import feedparser
 import requests
 from aws_lambda_powertools import Logger
@@ -34,7 +35,17 @@ Deliver the message by calling the post_weekly_summary tool exactly once. Do not
 MAX_OUTPUT_TOKENS = int(os.environ.get("MAX_OUTPUT_TOKENS", "32000"))
 SUMMARY_TOOL = "post_weekly_summary"
 
-BEDROCK = boto3.client("bedrock-runtime")
+# A full week's summary takes ~60s to generate, which is botocore's default
+# read timeout. Allow up to 4 minutes (Lambda timeout is 5) and don't retry:
+# a retried long call can't finish in time and just burns tokens.
+BEDROCK = boto3.client(
+    "bedrock-runtime",
+    config=Config(
+        read_timeout=240,
+        connect_timeout=10,
+        retries={"total_max_attempts": 1},
+    ),
+)
 
 SLACK_WEBHOOK_URL = parameters.get_parameter(PARAM_SLACK_WEBHOOK, decrypt=True)
 
