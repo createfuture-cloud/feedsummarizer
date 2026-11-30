@@ -21,6 +21,7 @@ module "function" {
   runtime       = "python3.13"
   handler       = "summarizer.lambda_handler"
   timeout       = 300 # 5 minutes
+  memory_size   = 256 # 128 MB was running at ~119 MB used
 
   build_in_docker = true
   architectures   = [var.architecture]

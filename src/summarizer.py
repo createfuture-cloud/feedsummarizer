@@ -1,15 +1,16 @@
+import calendar
 import os
 from datetime import datetime, timedelta
 from html.parser import HTMLParser
 from io import StringIO
 
+import feedparser
 import requests
 from aws_lambda_powertools import Logger
 from aws_lambda_powertools.utilities import parameters
 from aws_lambda_powertools.utilities.typing import LambdaContext
 from langchain_core.messages import SystemMessage, HumanMessage
 from langchain_aws import ChatBedrockConverse
-from rss_parser import RSSParser
 from slack_sdk.webhook import WebhookClient
 
 from models import FeedItem, SlackMessage
@@ -63,8 +64,7 @@ def strip_tags(html: str) -> str:
 
 
 def get_feed_entries(feed_url: str, since: int) -> list[FeedItem]:
-    response = requests.get(feed_url, headers={"User-Agent": USER_AGENT})
-    response_text = response.text
+    response = requests.get(feed_url, headers={"User-Agent": USER_AGENT}, timeout=30)
     log.debug(
         "got feed",
         extra={
@@ -75,27 +75,40 @@ def get_feed_entries(feed_url: str, since: int) -> list[FeedItem]:
             },
         },
     )
-    feed = RSSParser.parse(response_text)
+    response.raise_for_status()
 
-    items = [
-        FeedItem(
-            title=it.title.content,
-            description=strip_tags(it.description.content)[:MAXLEN_DESCRIPTION],
-            pub_date=it.pub_date.content,
-            link=it.links[0].content,
+    # feedparser is tolerant of malformed entries (e.g. empty <category/> tags),
+    # which previously caused rss_parser's strict schema to reject the whole feed.
+    feed = feedparser.parse(response.content)
+    if feed.bozo:
+        log.warning(
+            "feed is not well-formed", extra={"error": str(feed.bozo_exception)}
         )
-        for it in feed.channel.items
-    ]
 
-    items = [it for it in items if it.timestamp > since]
-    oldest = min(items, key=lambda it: it.timestamp)
+    items = []
+    skipped = 0
+    for entry in feed.entries:
+        published = entry.get("published_parsed")
+        if not published or not entry.get("link") or not entry.get("title"):
+            skipped += 1
+            continue
+        if calendar.timegm(published) <= since:
+            continue
+        items.append(
+            FeedItem(
+                title=entry.title,
+                description=strip_tags(entry.get("summary", ""))[:MAXLEN_DESCRIPTION],
+                pub_date=entry.get("published", ""),
+                link=entry.link,
+            )
+        )
 
     log.debug(
         "filtered items",
         extra={
             "item_count": len(items),
+            "skipped_incomplete": skipped,
             "maxlen_description": MAXLEN_DESCRIPTION,
-            "oldest": oldest.pub_date,
         },
     )
 
@@ -136,6 +149,10 @@ def main():
     last_week = now - timedelta(weeks=1)
 
     entries = get_feed_entries(FEED_URL, since=int(last_week.timestamp()))
+    if not entries:
+        log.info("no new feed entries in the last week; nothing to post")
+        return
+
     message = get_summary_message(entries)
     send_to_slack(message)
 
