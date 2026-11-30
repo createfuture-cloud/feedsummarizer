@@ -11,7 +11,7 @@ variable "log_level" {
 }
 
 variable "bedrock_model" {
-  default     = "eu.anthropic.claude-sonnet-4-20250514-v1:0"
+  default     = "eu.anthropic.claude-sonnet-5-5"
   type        = string
   description = "Which bedrock model ID to use"
 }

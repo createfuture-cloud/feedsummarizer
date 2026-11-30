@@ -4,13 +4,12 @@ from datetime import datetime, timedelta
 from html.parser import HTMLParser
 from io import StringIO
 
+import boto3
 import feedparser
 import requests
 from aws_lambda_powertools import Logger
 from aws_lambda_powertools.utilities import parameters
 from aws_lambda_powertools.utilities.typing import LambdaContext
-from langchain_core.messages import SystemMessage, HumanMessage
-from langchain_aws import ChatBedrockConverse
 from slack_sdk.webhook import WebhookClient
 
 from models import FeedItem, SlackMessage
@@ -27,14 +26,15 @@ SYSTEM_PROMPT = """Using the following entries from the AWS "What's New" feed, c
 
 Ensure that anything which is in preview is clearly marked as such.
 
-Categories should have relevant emoji, and individual entries should have a "Learn More" link to the article's page.
+Categories should have relevant emoji, and individual entries should link to the article's page. A "Learn More" link label is added automatically, so do not include it or the URL in the headline.
+
+Deliver the message by calling the post_weekly_summary tool exactly once. Do not reply with plain text.
 """
 
-LLM = ChatBedrockConverse(
-    model=MODEL,
-    temperature=0.5,
-    max_tokens=None,
-)
+MAX_OUTPUT_TOKENS = int(os.environ.get("MAX_OUTPUT_TOKENS", "8192"))
+SUMMARY_TOOL = "post_weekly_summary"
+
+BEDROCK = boto3.client("bedrock-runtime")
 
 SLACK_WEBHOOK_URL = parameters.get_parameter(PARAM_SLACK_WEBHOOK, decrypt=True)
 
@@ -115,17 +115,64 @@ def get_feed_entries(feed_url: str, since: int) -> list[FeedItem]:
     return items
 
 
-def get_summary_message(feed_items: list[FeedItem]) -> SlackMessage:
-    messages = [
-        SystemMessage(SYSTEM_PROMPT),
-        HumanMessage("\n".join([it.model_dump_json() for it in feed_items])),
-    ]
-    model = LLM.with_structured_output(SlackMessage)
-    log.debug("invoking model", extra={"model": MODEL})
-    response = model.invoke(messages)
-    log.debug("got response")
+def _inline_refs(schema: dict) -> dict:
+    """Replace pydantic's $defs/$ref with inline definitions for the tool schema."""
+    defs = schema.get("$defs", {})
 
-    return response
+    def resolve(node):
+        if isinstance(node, dict):
+            if "$ref" in node:
+                return resolve(defs[node["$ref"].split("/")[-1]])
+            return {k: resolve(v) for k, v in node.items() if k != "$defs"}
+        if isinstance(node, list):
+            return [resolve(v) for v in node]
+        return node
+
+    return resolve(schema)
+
+
+def get_summary_message(feed_items: list[FeedItem]) -> SlackMessage:
+    # Have the model answer via a tool whose input schema is SlackMessage,
+    # so we get structured output without needing LangChain.
+    tool = {
+        "toolSpec": {
+            "name": SUMMARY_TOOL,
+            "description": "Post the weekly summary of feed entries to Slack.",
+            "inputSchema": {"json": _inline_refs(SlackMessage.model_json_schema())},
+        }
+    }
+    log.debug("invoking model", extra={"model": MODEL})
+    response = BEDROCK.converse(
+        modelId=MODEL,
+        system=[{"text": SYSTEM_PROMPT}],
+        messages=[
+            {
+                "role": "user",
+                "content": [
+                    {"text": "\n".join(it.model_dump_json() for it in feed_items)}
+                ],
+            }
+        ],
+        inferenceConfig={"maxTokens": MAX_OUTPUT_TOKENS},
+        # Newer Claude models on Bedrock don't accept a forced toolChoice, so the
+        # system prompt instructs the model to call the tool instead.
+        toolConfig={"tools": [tool], "toolChoice": {"auto": {}}},
+    )
+    log.debug(
+        "got response",
+        extra={
+            "stop_reason": response.get("stopReason"),
+            "usage": response.get("usage"),
+        },
+    )
+
+    for block in response["output"]["message"]["content"]:
+        if "toolUse" in block:
+            return SlackMessage.model_validate(block["toolUse"]["input"])
+
+    raise ValueError(
+        f"model did not return a summary (stopReason={response.get('stopReason')})"
+    )
 
 
 def send_to_slack(message: SlackMessage):

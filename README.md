@@ -10,7 +10,7 @@ terraform module which can deploy the Lambda & associated resources.
 
 Once deployed, two further things must be configured:
 * Enable access to the specified bedrock model. By default this is Claude Sonnet
-  4 (EU).
+  5.5 (EU).
 * Update the SSM parameter with a Slack inbound webhook URL. This can be found
   at `/feedsummarizer/$ENVIRONMENT/slack-webhook-url`, and has a default value
   of `not-set`.
@@ -50,7 +50,7 @@ Once deployed, two further things must be configured:
 | Name | Description | Type | Default | Required |
 |------|-------------|------|---------|:--------:|
 | <a name="input_architecture"></a> [architecture](#input\_architecture) | CPU Architecture to Build & Deploy | `string` | `"x86_64"` | no |
-| <a name="input_bedrock_model"></a> [bedrock\_model](#input\_bedrock\_model) | Which bedrock model ID to use | `string` | `"eu.anthropic.claude-sonnet-4-20250514-v1:0"` | no |
+| <a name="input_bedrock_model"></a> [bedrock\_model](#input\_bedrock\_model) | Which bedrock model ID to use | `string` | `"eu.anthropic.claude-sonnet-5-5"` | no |
 | <a name="input_environment"></a> [environment](#input\_environment) | Environment name to suffix to resources | `string` | `"prod"` | no |
 | <a name="input_log_level"></a> [log\_level](#input\_log\_level) | Lambda Log Level | `string` | `"INFO"` | no |
 | <a name="input_schedule_expression"></a> [schedule\_expression](#input\_schedule\_expression) | AWS EventBridge Scheduler Expression for when to run | `string` | `"cron(30 8 ? * FRI *)"` | no |
