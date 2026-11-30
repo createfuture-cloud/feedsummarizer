@@ -23,6 +23,8 @@ module "function" {
   timeout       = 300 # 5 minutes
   memory_size   = 256 # 128 MB was running at ~119 MB used
 
+  cloudwatch_logs_retention_in_days = var.log_retention_days
+
   build_in_docker = true
   architectures   = [var.architecture]
 

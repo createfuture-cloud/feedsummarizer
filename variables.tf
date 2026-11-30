@@ -33,3 +33,9 @@ variable "architecture" {
   description = "CPU Architecture to Build & Deploy"
   default     = "x86_64"
 }
+
+variable "log_retention_days" {
+  description = "How many days to keep the Lambda's CloudWatch logs"
+  type        = number
+  default     = 90
+}
